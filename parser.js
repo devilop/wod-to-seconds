@@ -11,6 +11,7 @@ export function seconds(text) {
   return Math.round(units.reduce((sum,m)=>sum+Number(m[1].replace(',','.'))*(/^(m|')|′/i.test(m[2])?60:1),0));
 }
 const kindPattern = /\b(E[23]MOM|EMOM|AMRAP|TABATA|FOR\s+TIME|EVERY|INTERVAL(?:\s+TRAINING)?)\b/i;
+const onOffHeader = /^(\d+)\s*[x×]\s*(\d+(?::[0-5]\d|\s*(?:min(?:utes?)?|sec(?:onds?)?|m|s|['′"″])))\s*ON\s*[-–—−/]\s*(\d+(?::[0-5]\d|\s*(?:min(?:utes?)?|sec(?:onds?)?|m|s|['′"″])))\s*OFF\s*:?$/i;
 const restPattern = /^(?:rest|recupero|riposo|pausa)\b/i;
 function roundsOf(s){const m=s.match(/(\d+)\s*(?:rounds?|rondas?|giri|serie|sets?)\b/i)||s.match(/(?:rounds?|rondas?|giri|serie|sets?)\s*[:x]?\s*(\d+)/i);return m?Number(m[1]):null;}
 export function parseWod(input) {
@@ -26,14 +27,18 @@ export function parseWod(input) {
   input=input.replace(/(?:complete\s+)?as many (?:rounds?(?: and reps?)?|reps?) as possible in/gi,'AMRAP').replace(/(?:più|piu) (?:giri|round|ripetizioni) possibili in/gi,'AMRAP').replace(/ogni ([23]) minuti per/gi,(_,n)=>`E${n}MOM`);
   const lines=input.replace(/\r/g,'').replace(/[’‘]/g,"'").replace(/[“”]/g,'"').replace(/;|\s+poi\s+|\s+then\s+/gi,'\n').split('\n').map(s=>s.replace(/^\s*[-•]\s*/,'').trim()).filter(Boolean);
   // A single trailing prescription applies to the preceding exercise list.
-  const headers=lines.map((line,index)=>kindPattern.test(line)?index:-1).filter(index=>index>=0);
+  const headers=lines.map((line,index)=>(onOffHeader.test(line)||kindPattern.test(line))?index:-1).filter(index=>index>=0);
   if(headers.length===1&&headers[0]>0&&lines.slice(headers[0]+1).every(line=>/^(?:time\s*cap|cap|durata|duration)\b/i.test(line))){
     const at=headers[0];const before=lines.splice(0,at);lines.push(...before);
   }
   const blocks=[]; let block=null; const warnings=[];
   for(const line of lines){
     const type=line.match(kindPattern);
-    if(type){
+    const onOff=line.match(onOffHeader);
+    if(onOff){
+      block={type:'ON/OFF',header:line,timing:onOff,lines:[]};
+      blocks.push(block);
+    }else if(type){
       if(blocks.length===1&&block?.type==='FOR TIME'&&!block.lines.length&&/^for\s+time\s*:?$/i.test(block.header)&&/^(E[23]MOM|EMOM)$/i.test(type[1])){blocks.pop();warnings.push('Intestazione For Time: applicato il protocollo EMOM indicato.');}
       block={type:type[1].toUpperCase().replace(/\s+/g,' '),header:line,lines:[]};blocks.push(block);}
     else if(!block&&/^(?:time\s*cap|cap)\b/i.test(line)){block={type:'FOR TIME',header:'FOR TIME',lines:[line]};blocks.push(block);warnings.push('Time cap senza protocollo: interpretato come FOR TIME, con un unico timer.');}
@@ -56,14 +61,23 @@ export function parseWod(input) {
     const metadata=b.lines.filter(s=>/^(?:time\s*cap|cap|durata|duration|rounds?\b|\d+\s*(?:rounds?|giri|sets?)\s*$)/i.test(s));
     const info=[b.header,...metadata].join(' ');
     let exercises=b.lines.filter(s=>!metadata.includes(s));
-    const inline=b.header.match(/\s[-–—]\s(.+)$|:\s+(.+)$/);
+    const inline=b.type==='ON/OFF'?null:b.header.match(/\s[-–—]\s(.+)$|:\s+(.+)$/);
     if(inline&&!/^\d+\s*(?:rounds?|giri|sets?)\s*$/i.test(inline[1]||inline[2]))exercises.unshift(inline[1]||inline[2]);
     exercises=exercises.flatMap(s=>s.split(/\s*,(?!\s*\d)\s*|\s+(?:e|and)\s+(?=\d)/i)).filter(Boolean);
     let rounds=roundsOf(info), total=seconds(info.split(/\s[-–—]\s|:\s+/)[0]);
     if(metadata.length)total=seconds(metadata.join(' '))||total;
     if(rounds!==null&&(rounds<1||rounds>2000))throw Error('Il numero di round deve essere tra 1 e 2.000.');
     if(!exercises.length) throw Error(`${b.type}: aggiungi gli esercizi su righe separate oppure dopo “ — ”.`);
-    if(b.type==='EVERY'){
+    if(b.type==='ON/OFF'){
+      const [, repetitions, on, off]=b.timing;
+      rounds=Number(repetitions);
+      const work=seconds(on), recovery=seconds(off);
+      if(!rounds||rounds>1000||!work||!recovery)throw Error('ON/OFF: indica da 1 a 1.000 round e durate positive per lavoro e recupero.');
+      for(let round=1;round<=rounds;round++){
+        add(exercises.join(' + '),work,false,round,bi);
+        add('Recupero',recovery,true,round,bi);
+      }
+    }else if(b.type==='EVERY'){
       const timing=b.header.match(/^EVERY\s+(.+?)\s+FOR\s+(.+)$/i);
       const sets=b.header.match(/^EVERY\s+(.+?)\s*[x×]\s*(\d+)\s*(?:sets?|rounds?)\s*:?$/i);
       const slot=seconds((sets||timing)?.[1]||'');
