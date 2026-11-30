@@ -153,7 +153,8 @@ export function generateSeconds(template,{name,notes='',intervals}){
     const key=i.exercise_key||exerciseKey(i.name);
     if(!i.rest&&!palette.includes(i.color))throw Error('Colore non valido per un esercizio.');
     if(!colors.has(key)&&!i.rest)colors.set(key,i.color);
-    return {...structuredClone(base),name:i.name,duration:i.duration,rest:i.rest,color:i.rest?7:colors.get(key)};
+    // Use a color present in the native template for recovery exports.
+    return {...structuredClone(base),name:i.name,duration:i.duration,rest:i.rest,color:i.rest?5:colors.get(key)};
   });
   timer.name=name.trim();timer.notes=notes;timer.numberOfSets=1;timer.identifier=crypto.randomUUID().toUpperCase();result.identifier=crypto.randomUUID().toUpperCase();
   return result;
