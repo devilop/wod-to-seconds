@@ -3,8 +3,9 @@ const $=id=>document.getElementById(id);let model={intervals:[],blocks:[],warnin
 const examples={emom:'EMOM 12 min\n10 burpees\n12 kettlebell swing 24 kg\n14 air squat',mixed:'E2MOM 12 min\n8 front squat 40 kg + 10 box jump\n12 calorie row\n\nRecupero 90 s\n\nAMRAP 8 min\n5 pull-up\n10 push-up\n15 air squat\n\nFOR TIME — 3 round\nTime cap 6 min\n10 burpees\n20 sit-up',tabata:'TABATA 8 round 20/10\nAir squat\nPush-up'};
 function message(text,error=false){$('status').textContent=text;$('status').className=error?'error':'';}
 function time(s){return `${Math.floor(s/60).toString().padStart(2,'0')}:${(s%60).toString().padStart(2,'0')}`;}
-function summary(){const list=model.intervals;$('total').textContent=time(list.reduce((n,i)=>n+(Number.isInteger(i.duration)?i.duration:0),0));$('count').textContent=list.length;$('rounds').textContent=model.blocks.filter(b=>b.type!=='REST').map(b=>b.rounds===null?'liberi':Number.isInteger(b.rounds)?b.rounds:b.rounds.toFixed(1)).join(' / ')||'—';$('download').disabled=!list.length;$('empty').hidden=!!list.length;}
+function summary(){const list=model.intervals;$('total').textContent=time(list.reduce((n,i)=>n+(Number.isInteger(i.duration)?i.duration:0),0));$('count').textContent=list.length;$('rounds').textContent=model.blocks.filter(b=>b.type!=='REST').map(b=>b.rounds===null?'liberi':Number.isInteger(b.rounds)?b.rounds:b.rounds.toFixed(1)).join(' / ')||'—';$('download').disabled=$('share-seconds').disabled=!list.length;$('empty').hidden=!!list.length;}
 function render(){
+  $('export-status').textContent='';
   const root=$('intervals');root.replaceChildren();$('warnings').replaceChildren();
   model.warnings.filter(w=>!/^Titolo o testo introduttivo:|^Intestazione For Time:|^(?:EMOM|E[23]MOM): (?:stazioni numerate|ogni riga è una stazione)/.test(w)).forEach(w=>{const p=document.createElement('p');p.className='warning';p.textContent=w;$('warnings').append(p);});
   model.intervals.forEach((item,index)=>{
@@ -84,7 +85,67 @@ $('analyze').addEventListener('click',()=>{
 });
 document.querySelectorAll('[data-example]').forEach(button=>button.addEventListener('click',()=>{resetCap();$('wod').value=examples[button.dataset.example];$('analyze').click();}));
 $('add').addEventListener('click',()=>{if(model.intervals.length>=2000)return message('Massimo 2.000 intervalli.',true);model.intervals.push({name:'Nuovo esercizio',duration:60,rest:false,color:0,exercise_key:'nuovo esercizio',round:1,block:1});model.blocks=[];render();});
-$('download').addEventListener('click',async()=>{try{template ||= await fetch('./template.seconds?v=18').then(r=>{if(!r.ok)throw Error('Template non disponibile. Ricarica con una connessione attiva.');return r.json();});const result=generateSeconds(template,{name:$('name').value,notes:$('wod').value,intervals:model.intervals});const url=URL.createObjectURL(new Blob([JSON.stringify(result)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=($('name').value.replace(/[^\p{L}\p{N}_-]+/gu,'-').slice(0,80)||'workout')+'.seconds';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);message('File pronto. Aprilo in Seconds Pro.');}catch(e){message(e.message,true);}});
+const shareSecondsButton=$('share-seconds');
+const exportStatus=$('export-status');
+const canShareFiles=typeof navigator.share==='function'&&typeof navigator.canShare==='function';
+let templateRequest;
+
+function loadSecondsTemplate(){
+  if(template)return Promise.resolve(template);
+  templateRequest ||= fetch('./template.seconds?v=18').then(response=>{
+    if(!response.ok)throw Error('Modello non disponibile. Riprova con una connessione attiva.');
+    return response.json();
+  }).then(data=>template=data).finally(()=>{templateRequest=undefined;});
+  return templateRequest;
+}
+
+function createSecondsFile(){
+  const name=$('name').value;
+  const result=generateSeconds(template,{name,notes:$('wod').value,intervals:model.intervals});
+  const filename=(name.replace(/[^\p{L}\p{N}_-]+/gu,'-').slice(0,80)||'workout')+'.seconds';
+  return new File([JSON.stringify(result)],filename,{type:'application/octet-stream'});
+}
+
+$('download').addEventListener('click',async()=>{
+  exportStatus.textContent='';
+  try{
+    await loadSecondsTemplate();
+    const file=createSecondsFile();
+    const url=URL.createObjectURL(file);
+    const link=document.createElement('a');
+    link.href=url;
+    link.download=file.name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    exportStatus.textContent='Su iPhone, apri il .seconds scaricato dall’app File.';
+  }catch(error){exportStatus.textContent=error.message;}
+});
+
+shareSecondsButton.hidden=!canShareFiles;
+if(canShareFiles)loadSecondsTemplate().catch(()=>{});
+shareSecondsButton.addEventListener('click',async()=>{
+  exportStatus.textContent='';
+  const fallback='Scarica il .seconds e aprilo dall’app File.';
+  try{
+    if(!template){
+      await loadSecondsTemplate();
+      exportStatus.textContent='File pronto. Tocca di nuovo Condividi file .seconds.';
+      return;
+    }
+    const data={files:[createSecondsFile()]};
+    if(!navigator.canShare(data)){
+      exportStatus.textContent=fallback;
+      return;
+    }
+    // Invoke the share sheet before awaiting anything when the template is ready.
+    await navigator.share(data);
+    exportStatus.textContent='Se Seconds non compare tra le app, '+fallback.toLowerCase();
+  }catch(error){
+    if(error.name!=='AbortError')exportStatus.textContent=error.name==='NotAllowedError'||error.name==='DataError'?fallback:error.message;
+  }
+});
 async function loadOcr(){if(window.Tesseract)return;await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';script.onload=resolve;script.onerror=()=>{script.remove();reject(Error('Impossibile caricare OCR. Verifica la connessione e riprova.'));};document.head.append(script);});}
 async function recognize(event){
   const file=event.target.files[0];if(!file)return;if(ocrBusy){event.target.value='';return;}
