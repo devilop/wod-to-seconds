@@ -1,9 +1,10 @@
 import {parseWod,generateSeconds,exerciseKey,palette,swatches} from './parser.js?v=18';
 const $=id=>document.getElementById(id);let model={intervals:[],blocks:[],warnings:[]},template,installPrompt,ocrBusy=false;
+const setupInterval=Object.freeze({name:'Ini',duration:10,rest:true});
 const examples={emom:'EMOM 12 min\n10 burpees\n12 kettlebell swing 24 kg\n14 air squat',mixed:'E2MOM 12 min\n8 front squat 40 kg + 10 box jump\n12 calorie row\n\nRecupero 90 s\n\nAMRAP 8 min\n5 pull-up\n10 push-up\n15 air squat\n\nFOR TIME — 3 round\nTime cap 6 min\n10 burpees\n20 sit-up',tabata:'TABATA 8 round 20/10\nAir squat\nPush-up'};
 function message(text,error=false){$('status').textContent=text;$('status').className=error?'error':'';}
 function time(s){return `${Math.floor(s/60).toString().padStart(2,'0')}:${(s%60).toString().padStart(2,'0')}`;}
-function summary(){const list=model.intervals;$('total').textContent=time(list.reduce((n,i)=>n+(Number.isInteger(i.duration)?i.duration:0),0));$('count').textContent=list.length;$('rounds').textContent=model.blocks.filter(b=>b.type!=='REST').map(b=>b.rounds===null?'liberi':Number.isInteger(b.rounds)?b.rounds:b.rounds.toFixed(1)).join(' / ')||'—';$('download').disabled=$('share-seconds').disabled=!list.length;$('empty').hidden=!!list.length;}
+function summary(){const list=model.intervals;$('total').textContent=time(list.reduce((n,i)=>n+setupInterval.duration+(Number.isInteger(i.duration)?i.duration:0),0));$('count').textContent=list.length*2;$('rounds').textContent=model.blocks.filter(b=>b.type!=='REST').map(b=>b.rounds===null?'liberi':Number.isInteger(b.rounds)?b.rounds:b.rounds.toFixed(1)).join(' / ')||'—';$('download').disabled=$('share-seconds').disabled=!list.length;$('empty').hidden=!!list.length;}
 function render(){
   $('export-status').textContent='';
   const root=$('intervals');root.replaceChildren();$('warnings').replaceChildren();
@@ -14,7 +15,7 @@ function render(){
     const handle=document.createElement('button');handle.type='button';handle.className='drag-handle';handle.textContent='⠿';handle.setAttribute('aria-label',`Sposta esercizio ${index+1}`);handle.title='Trascina per spostare. Con tastiera: frecce su e giù.';handle.addEventListener('pointerdown',e=>startDrag(e,row,index));handle.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();moveInterval(index,index+(e.key==='ArrowUp'?-1:1));}});row.append(handle);
     const title=document.createElement('div'),name=document.createElement('input');name.value=item.name;name.setAttribute('aria-label',`Esercizio ${index+1}`);
     name.addEventListener('change',()=>{item.name=name.value;item.exercise_key=item.rest?'rest':exerciseKey(item.name);const same=model.intervals.find(i=>i!==item&&!i.rest&&i.exercise_key===item.exercise_key);if(same)item.color=same.color;render();});
-    const meta=document.createElement('div');meta.className='meta';meta.textContent=`${item.round?'Giro '+item.round:''}${item.rest?' · Recupero':''}`;title.className='interval-title';title.append(name,meta);row.append(title);
+    const meta=document.createElement('div');meta.className='meta';meta.textContent=`${item.round?'Giro '+item.round:''}${item.rest?' · Recupero':''}`;title.className='interval-title';const setup=document.createElement('div');setup.className='meta';setup.textContent=`${setupInterval.name} · ${setupInterval.duration} s`;title.append(setup,name,meta);row.append(title);
     const label=document.createElement('label');label.textContent='Secondi';const duration=document.createElement('input');duration.type='number';duration.min='1';duration.max='86400';duration.step='1';duration.value=item.duration;duration.setAttribute('aria-label',`Durata ${index+1} in secondi`);duration.addEventListener('input',()=>{item.duration=Number(duration.value);summary();});label.append(duration);row.append(label);
     const picker=document.createElement('details');picker.className='color-picker';
     const toggle=document.createElement('summary');toggle.setAttribute('aria-label',`Colore esercizio ${index+1}`);toggle.title=item.rest?'Recupero':'Cambia colore';picker.append(toggle);
@@ -101,7 +102,8 @@ function loadSecondsTemplate(){
 
 function createSecondsFile(){
   const name=$('name').value;
-  const result=generateSeconds(template,{name,notes:$('wod').value,intervals:model.intervals});
+  const intervals=model.intervals.flatMap(interval=>[setupInterval,interval]);
+  const result=generateSeconds(template,{name,notes:$('wod').value,intervals});
   const filename=(name.replace(/[^\p{L}\p{N}_-]+/gu,'-').slice(0,80)||'workout')+'.seconds';
   return new File([JSON.stringify(result)],filename,{type:'application/octet-stream'});
 }
