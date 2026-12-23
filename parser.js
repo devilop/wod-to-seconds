@@ -144,14 +144,32 @@ export function parseWod(input) {
   });
   return {intervals,blocks:summaries,warnings:[...new Set(warnings)]};
 }
-export function generateSeconds(template,{name,notes='',intervals}){
+export const setupInterval=Object.freeze({name:'Ini',duration:10,rest:true});
+export function timerSequence(intervals){
+  return intervals.flatMap(interval=>[setupInterval,interval]);
+}
+export function validateWorkout(w){
+  const m=w?.model;
+  if(typeof w?.text!=='string'||!Array.isArray(m?.intervals)||m.intervals.length>2000 ||
+    (m.blocks!=null && (!Array.isArray(m.blocks)||m.blocks.some(b=>typeof b?.type!=='string'||
+      (b.rounds!==null && (!Number.isFinite(b.rounds)||b.rounds<0))))) ||
+    (m.warnings!=null && (!Array.isArray(m.warnings)||m.warnings.some(w=>typeof w!=='string'))))
+    throw Error('Allenamento non valido.');
+  validateIntervals(w.name,m.intervals);
+}
+function validateIntervals(name,intervals){
   if(typeof name!=='string'||!name.trim())throw Error('Inserisci il nome dell’allenamento.');
   if(!intervals?.length)throw Error('Nessun intervallo da esportare.');
+  for(const i of intervals){
+    if(typeof i?.name!=="string"||!Number.isInteger(i.duration)||i.duration<=0||i.duration>86400||!i.name.trim()||typeof i.rest!=='boolean')throw Error('Controlla nomi e durate degli intervalli (da 1 a 86.400 secondi).');
+    if(!i.rest&&!palette.includes(i.color))throw Error('Colore non valido per un esercizio.');
+  }
+}
+export function generateSeconds(template,{name,notes='',intervals}){
+  validateIntervals(name,intervals);
   const result=structuredClone(template), timer=result.items[0],base=timer.intervals[0],colors=new Map();
   timer.intervals=intervals.map(i=>{
-    if(!Number.isInteger(i.duration)||i.duration<=0||i.duration>86400||!i.name.trim()||typeof i.rest!=='boolean')throw Error('Controlla nomi e durate degli intervalli (da 1 a 86.400 secondi).');
     const key=i.exercise_key||exerciseKey(i.name);
-    if(!i.rest&&!palette.includes(i.color))throw Error('Colore non valido per un esercizio.');
     if(!colors.has(key)&&!i.rest)colors.set(key,i.color);
     // Use a color present in the native template for recovery exports.
     return {...structuredClone(base),name:i.name,duration:i.duration,rest:i.rest,color:i.rest?5:colors.get(key)};

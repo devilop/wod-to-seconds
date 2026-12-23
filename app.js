@@ -1,10 +1,35 @@
-import {parseWod,generateSeconds,exerciseKey,palette,swatches} from './parser.js?v=18';
+import {setupInterval,timerSequence,validateWorkout,parseWod,generateSeconds,exerciseKey,palette,swatches} from './parser.js?v=21';
 const $=id=>document.getElementById(id);let model={intervals:[],blocks:[],warnings:[]},template,installPrompt,ocrBusy=false;
-const setupInterval=Object.freeze({name:'Ini',duration:10,rest:true});
+let analyzedText='', autoName='Il mio WOD';
+function setAutoName(name){
+  autoName=name;
+  $('name').value=name;
+}
+function sourceChanged(){
+  resetCap();
+  summary();
+  message(model.intervals.length && analyzedText!==$('wod').value
+    ? 'Testo modificato. Analizza di nuovo prima di salvare o esportare.' : '');
+}
 const examples={emom:'EMOM 12 min\n10 burpees\n12 kettlebell swing 24 kg\n14 air squat',mixed:'E2MOM 12 min\n8 front squat 40 kg + 10 box jump\n12 calorie row\n\nRecupero 90 s\n\nAMRAP 8 min\n5 pull-up\n10 push-up\n15 air squat\n\nFOR TIME — 3 round\nTime cap 6 min\n10 burpees\n20 sit-up',tabata:'TABATA 8 round 20/10\nAir squat\nPush-up'};
 function message(text,error=false){$('status').textContent=text;$('status').className=error?'error':'';}
 function time(s){return `${Math.floor(s/60).toString().padStart(2,'0')}:${(s%60).toString().padStart(2,'0')}`;}
-function summary(){const list=model.intervals;$('total').textContent=time(list.reduce((n,i)=>n+setupInterval.duration+(Number.isInteger(i.duration)?i.duration:0),0));$('count').textContent=list.length*2;$('rounds').textContent=model.blocks.filter(b=>b.type!=='REST').map(b=>b.rounds===null?'liberi':Number.isInteger(b.rounds)?b.rounds:b.rounds.toFixed(1)).join(' / ')||'—';$('download').disabled=$('share-seconds').disabled=!list.length;$('empty').hidden=!!list.length;}
+function summary(){
+  const list=timerSequence(model.intervals);
+  const stale=list.length>0 && analyzedText!==$('wod').value;
+  const invalid=model.intervals.some(i=>!i.name.trim() || !Number.isInteger(i.duration) || i.duration<1 || i.duration>86400);
+  $('total').textContent=invalid||stale?'—':time(list.reduce((sum,i)=>sum+i.duration,0));
+  $('count').textContent=stale?'—':list.length;
+  $('rounds').textContent=stale?'—':model.blocks.filter(b=>b.type!=='REST')
+    .map(b=>b.rounds===null?'liberi':Number.isInteger(b.rounds)?b.rounds:b.rounds.toFixed(1)).join(' / ')||'—';
+  $('download').disabled=$('share-seconds').disabled=$('save-workout').disabled=!list.length||invalid||stale||ocrBusy;
+  $('empty').hidden=!!list.length;
+  $('add').disabled=stale||ocrBusy;
+  $('warnings').hidden=$('intervals').hidden=stale;
+  $('export-status').textContent=stale?'Analizza il testo modificato per aggiornare il timer.':
+    invalid?'Controlla i nomi e inserisci durate intere da 1 a 86.400 secondi.':'';
+  $('save-notice').textContent='';
+}
 function render(){
   $('export-status').textContent='';
   const root=$('intervals');root.replaceChildren();$('warnings').replaceChildren();
@@ -14,7 +39,8 @@ function render(){
     const stripe=document.createElement('div');stripe.className='stripe';row.append(stripe);row.dataset.index=index;
     const handle=document.createElement('button');handle.type='button';handle.className='drag-handle';handle.textContent='⠿';handle.setAttribute('aria-label',`Sposta esercizio ${index+1}`);handle.title='Trascina per spostare. Con tastiera: frecce su e giù.';handle.addEventListener('pointerdown',e=>startDrag(e,row,index));handle.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();moveInterval(index,index+(e.key==='ArrowUp'?-1:1));}});row.append(handle);
     const title=document.createElement('div'),name=document.createElement('input');name.value=item.name;name.setAttribute('aria-label',`Esercizio ${index+1}`);
-    name.addEventListener('change',()=>{item.name=name.value;item.exercise_key=item.rest?'rest':exerciseKey(item.name);const same=model.intervals.find(i=>i!==item&&!i.rest&&i.exercise_key===item.exercise_key);if(same)item.color=same.color;render();});
+    name.addEventListener('input',()=>{item.name=name.value;summary();});
+    name.addEventListener('change',()=>{item.exercise_key=item.rest?'rest':exerciseKey(item.name);const same=model.intervals.find(i=>i!==item&&!i.rest&&i.exercise_key===item.exercise_key);if(same){item.color=same.color;row.style.setProperty('--color',swatches[palette.indexOf(item.color)]);picker.querySelectorAll('button').forEach((btn,n)=>btn.setAttribute('aria-pressed',String(palette[n]===item.color)));}});
     const meta=document.createElement('div');meta.className='meta';meta.textContent=`${item.round?'Giro '+item.round:''}${item.rest?' · Recupero':''}`;title.className='interval-title';const setup=document.createElement('div');setup.className='meta';setup.textContent=`${setupInterval.name} · ${setupInterval.duration} s`;title.append(setup,name,meta);row.append(title);
     const label=document.createElement('label');label.textContent='Secondi';const duration=document.createElement('input');duration.type='number';duration.min='1';duration.max='86400';duration.step='1';duration.value=item.duration;duration.setAttribute('aria-label',`Durata ${index+1} in secondi`);duration.addEventListener('input',()=>{item.duration=Number(duration.value);summary();});label.append(duration);row.append(label);
     const picker=document.createElement('details');picker.className='color-picker';
@@ -55,7 +81,8 @@ function startDrag(event,row,from){
 const capRequest=$('cap-request');
 const capMinutes=$('cap-minutes');
 function resetCap(){capRequest.hidden=true;capMinutes.value='';}
-$('wod').addEventListener('input',resetCap);
+$('wod').addEventListener('input',sourceChanged);
+$('name').addEventListener('input',summary);
 $('analyze').addEventListener('click',()=>{
   try{
     let text=$('wod').value;
@@ -68,7 +95,8 @@ $('analyze').addEventListener('click',()=>{
     resetCap();
     $('wod').value=text;
     model=next;
-    if($('name').value==='Il mio WOD')$('name').value=suggestName(text);
+    if($('name').value===autoName || !$('name').value.trim())setAutoName(suggestName(text));
+    analyzedText=text;
     render();
     $('input-step').open=false;
     $('preview-step').open=true;
@@ -85,7 +113,7 @@ $('analyze').addEventListener('click',()=>{
   }
 });
 document.querySelectorAll('[data-example]').forEach(button=>button.addEventListener('click',()=>{resetCap();$('wod').value=examples[button.dataset.example];$('analyze').click();}));
-$('add').addEventListener('click',()=>{if(model.intervals.length>=2000)return message('Massimo 2.000 intervalli.',true);model.intervals.push({name:'Nuovo esercizio',duration:60,rest:false,color:0,exercise_key:'nuovo esercizio',round:1,block:1});model.blocks=[];render();});
+$('add').addEventListener('click',()=>{if(model.intervals.length>=2000)return message('Massimo 2.000 intervalli.',true);if(!model.intervals.length)analyzedText=$('wod').value;model.intervals.push({name:'Nuovo esercizio',duration:60,rest:false,color:0,exercise_key:'nuovo esercizio',round:1,block:1});model.blocks=[];render();});
 const shareSecondsButton=$('share-seconds');
 const exportStatus=$('export-status');
 const canShareFiles=typeof navigator.share==='function'&&typeof navigator.canShare==='function';
@@ -102,7 +130,8 @@ function loadSecondsTemplate(){
 
 function createSecondsFile(){
   const name=$('name').value;
-  const intervals=model.intervals.flatMap(interval=>[setupInterval,interval]);
+  if(ocrBusy || analyzedText!==$('wod').value)throw Error('Analizza il nuovo WOD prima di esportare.');
+  const intervals=timerSequence(model.intervals);
   const result=generateSeconds(template,{name,notes:$('wod').value,intervals});
   const filename=(name.replace(/[^\p{L}\p{N}_-]+/gu,'-').slice(0,80)||'workout')+'.seconds';
   return new File([JSON.stringify(result)],filename,{type:'application/octet-stream'});
@@ -152,13 +181,26 @@ async function loadOcr(){if(window.Tesseract)return;await new Promise((resolve,r
 async function recognize(event){
   const file=event.target.files[0];if(!file)return;if(ocrBusy){event.target.value='';return;}
   if(!/^image\/(jpeg|png|webp)$/.test(file.type)||file.size>15*1024*1024){$('ocr-status').textContent='Usa JPG, PNG o WebP, massimo 15 MB. Converti prima i file HEIC.';event.target.value='';return;}
-  ocrBusy=true;$('photo').disabled=$('camera').disabled=true;let worker;
-  try{$('ocr-status').textContent='Caricamento OCR locale…';await loadOcr();worker=await Tesseract.createWorker('ita+eng',1,{logger:m=>{$('ocr-status').textContent=`OCR: ${Math.round((m.progress||0)*100)}% · ${m.status}`;}});const {data}=await worker.recognize(file);resetCap();$('wod').value=data.text.trim();$('name').value=suggestName(data.text);$('ocr-status').textContent=data.text.trim()?`Testo aggiunto (confidenza OCR ${Math.round(data.confidence)}%). Correggilo prima di analizzare.`:'Nessun testo trovato. Prova una foto più nitida.';}
+  ocrBusy=true;
+  $('photo').disabled=$('camera').disabled=$('analyze').disabled=$('wod').disabled=true;
+  document.querySelectorAll('[data-example]').forEach(button=>button.disabled=true);
+  $('wod').value=analyzedText='';
+  setAutoName('Il mio WOD');
+  model={intervals:[],blocks:[],warnings:[]};
+  resetCap();render();message('');
+  let worker;
+  try{$('ocr-status').textContent='Caricamento OCR locale…';await loadOcr();worker=await Tesseract.createWorker('ita+eng',1,{logger:m=>{$('ocr-status').textContent=`OCR: ${Math.round((m.progress||0)*100)}% · ${m.status}`;}});const {data}=await worker.recognize(file);resetCap();$('wod').value=data.text.trim();setAutoName(suggestName(data.text));$('ocr-status').textContent=data.text.trim()?`Testo aggiunto (confidenza OCR ${Math.round(data.confidence)}%). Correggilo prima di analizzare.`:'Nessun testo trovato. Prova una foto più nitida.';}
   catch(e){$('ocr-status').textContent='OCR non riuscito. Verifica connessione e immagine, oppure inserisci il testo manualmente.';}
-  finally{if(worker)await worker.terminate();event.target.value='';ocrBusy=false;$('photo').disabled=$('camera').disabled=false;}
+  finally{
+    event.target.value='';ocrBusy=false;
+    $('photo').disabled=$('camera').disabled=$('analyze').disabled=$('wod').disabled=false;
+    document.querySelectorAll('[data-example]').forEach(button=>button.disabled=false);
+    summary();
+    if(worker)await worker.terminate();
+  }
 }
 $('photo').addEventListener('change',recognize);$('camera').addEventListener('change',recognize);
-$('clear').addEventListener('click',()=>{if(ocrBusy)return message('Attendi la fine dell’OCR prima di cancellare la sessione.',true);resetCap();$('wod').value='';$('name').value='Il mio WOD';model={intervals:[],blocks:[],warnings:[]};render();$('input-step').open=true;$('preview-step').open=false;message('Sessione cancellata.');$('ocr-status').textContent='La foto viene elaborata solo sul tuo dispositivo.';});
+$('clear').addEventListener('click',()=>{if(ocrBusy)return message('Attendi la fine dell’OCR prima di cancellare la sessione.',true);resetCap();$('wod').value='';setAutoName('Il mio WOD');analyzedText='';model={intervals:[],blocks:[],warnings:[]};render();$('input-step').open=true;$('preview-step').open=false;message('Sessione cancellata.');$('ocr-status').textContent='La foto viene elaborata solo sul tuo dispositivo.';});
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install').hidden=false;});$('install').addEventListener('click',async()=>{await installPrompt.prompt();installPrompt=null;$('install').hidden=true;});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});
 render();
@@ -167,10 +209,28 @@ for(const id of ['input-step','preview-step'])$(id).addEventListener('toggle',()
 
 function suggestName(text){const lines=text.trim().split(/\n/).map(x=>x.trim()).filter(Boolean);const title=lines.find(x=>!/(EMOM|AMRAP|TABATA|FOR TIME|TIME CAP|EVERY|E[23]MOM)/i.test(x));const heading=lines.find(x=>/(EMOM|AMRAP|TIME CAP|EVERY|E[23]MOM)/i.test(x));const minutes=heading?.match(/(\d+)\s*(?:min|['’′])/i);return ((title&&!/\d/.test(title)?title:heading?.split(/\d/)[0]?.trim()||'Allenamento')+(minutes?' '+minutes[1]+'′':'')).slice(0,120);}
 const storageKey='wod-seconds-saved-v1';
-function saved(){try{return JSON.parse(localStorage.getItem(storageKey)||'[]');}catch{return [];}}
+function saved(){try{const data=JSON.parse(localStorage.getItem(storageKey)||'[]');return Array.isArray(data)?data.filter(w=>typeof w?.name==='string'):[];}catch{return [];}}
 function persist(items){localStorage.setItem(storageKey,JSON.stringify(items));drawSaved();}
-function snapshot(){generateSeconds(template||{items:[{intervals:[{}]}]},{name:$('name').value,intervals:model.intervals});return {id:crypto.randomUUID(),name:$('name').value,text:$('wod').value,model:structuredClone(model)};}
-function loadWorkout(w){if(!w||typeof w.name!=='string'||typeof w.text!=='string'||!Array.isArray(w.model?.intervals)||w.model.intervals.length>2000)throw Error('Allenamento non valido.');generateSeconds({items:[{intervals:[{}]}]},{name:w.name,intervals:w.model.intervals});model=structuredClone(w.model);model.blocks=Array.isArray(model.blocks)?model.blocks:[];model.warnings=Array.isArray(model.warnings)?model.warnings:[];$('name').value=w.name;resetCap();$('wod').value=w.text;render();$('input-step').open=false;$('preview-step').open=true;}
+function snapshot(){
+  const workout={id:crypto.randomUUID(),name:$('name').value,text:analyzedText,model:structuredClone(model)};
+  validateWorkout(workout);
+  return workout;
+}
+function loadWorkout(w){
+  if(ocrBusy)throw Error('Attendi la fine del riconoscimento della foto.');
+  validateWorkout(w);
+  model=structuredClone(w.model);
+  model.blocks??=[];
+  model.warnings??=[];
+  setAutoName(w.name);
+  resetCap();
+  $('wod').value=w.text;
+  analyzedText=$('wod').value;
+  render();
+  $('input-step').open=false;
+  $('preview-step').open=true;
+  message('');
+}
 function drawSaved(){const root=$('saved-list');root.replaceChildren();for(const w of saved()){const row=document.createElement('div');row.className='saved-row';const title=document.createElement('strong');title.textContent=w.name;row.append(title);const actions=document.createElement('div');actions.className='saved-actions';row.append(actions);for(const [label,action] of [['Apri',()=>loadWorkout(w)],['QR',()=>share(w)],['Elimina',()=>{if(confirm('Eliminare questo allenamento salvato?'))persist(saved().filter(x=>x.id!==w.id));}]]){const b=document.createElement('button');b.className='secondary';b.setAttribute('aria-label',label);b.title=label;const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('width','22');icon.setAttribute('height','22');icon.setAttribute('fill','none');icon.setAttribute('stroke','currentColor');icon.setAttribute('stroke-width','1.8');icon.setAttribute('aria-hidden','true');const path=document.createElementNS('http://www.w3.org/2000/svg','path');path.setAttribute('d',label==='Apri'?'M4 4h10v4H8v12H4z M12 12h9m-4-4 4 4-4 4':label==='QR'?'M3 3h6v6H3z M15 3h6v6h-6z M3 15h6v6H3z M14 13h3v4h4v4h-7v-4m7-4v2': 'M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7');icon.append(path);b.append(icon);b.onclick=()=>Promise.resolve().then(action).catch(e=>alert(e.message));actions.append(b);}root.append(row);}if(!root.children.length)root.textContent='Nessun allenamento salvato.';}
 let savedNoticeTimer;
 $('save-workout').onclick=()=>{const notice=$('save-notice');clearTimeout(savedNoticeTimer);try{const w=snapshot();persist([...saved(),w]);notice.className='save-notice';notice.textContent='✓ Allenamento salvato sul dispositivo';message('Salvato sul dispositivo.');savedNoticeTimer=setTimeout(()=>{notice.textContent='';},6000);}catch(e){notice.className='save-notice error';notice.textContent='Salvataggio non riuscito: '+e.message;message(notice.textContent,true);}};
