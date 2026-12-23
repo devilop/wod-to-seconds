@@ -1,5 +1,5 @@
 import {shortcutURL,shareTimer} from './transfer.js?v=22';
-import {setupInterval,timerSequence,validateWorkout,parseWod,generateSeconds,exerciseKey,palette,swatches} from './parser.js?v=21';
+import {setupInterval,timerSequence,validateWorkout,parseWod,generateSeconds,exerciseKey,palette,swatches} from './parser.js?v=23';
 const $=id=>document.getElementById(id);let model={intervals:[],blocks:[],warnings:[]},template,installPrompt,ocrBusy=false;
 let analyzedText='', autoName='Il mio WOD';
 function setAutoName(name){
@@ -34,7 +34,7 @@ function summary(){
 function render(){
   $('export-status').textContent='';
   const root=$('intervals');root.replaceChildren();$('warnings').replaceChildren();
-  model.warnings.filter(w=>!/^Titolo o testo introduttivo:|^Intestazione For Time:|^(?:EMOM|E[23]MOM): (?:stazioni numerate|ogni riga è una stazione)/.test(w)).forEach(w=>{const p=document.createElement('p');p.className='warning';p.textContent=w;$('warnings').append(p);});
+  model.warnings.filter(w=>!/^Titolo o testo introduttivo:|^Intestazione For Time:|^(?:EMOM|E\d+MOM): (?:stazioni numerate|ogni riga è una stazione)/.test(w)).forEach(w=>{const p=document.createElement('p');p.className='warning';p.textContent=w;$('warnings').append(p);});
   model.intervals.forEach((item,index)=>{
     const row=document.createElement('div');row.className='interval';row.style.setProperty('--color',item.rest?'#9ba29b':swatches[palette.indexOf(item.color)]);
     const stripe=document.createElement('div');stripe.className='stripe';row.append(stripe);row.dataset.index=index;
@@ -226,7 +226,16 @@ render();
 
 for(const id of ['input-step','preview-step'])$(id).addEventListener('toggle',()=>{if($(id).open)$(id==='input-step'?'preview-step':'input-step').open=false;});
 
-function suggestName(text){const lines=text.trim().split(/\n/).map(x=>x.trim()).filter(Boolean);const title=lines.find(x=>!/(EMOM|AMRAP|TABATA|FOR TIME|TIME CAP|EVERY|E[23]MOM)/i.test(x));const heading=lines.find(x=>/(EMOM|AMRAP|TIME CAP|EVERY|E[23]MOM)/i.test(x));const minutes=heading?.match(/(\d+)\s*(?:min|['’′])/i);return ((title&&!/\d/.test(title)?title:heading?.split(/\d/)[0]?.trim()||'Allenamento')+(minutes?' '+minutes[1]+'′':'')).slice(0,120);}
+function suggestName(text){
+  const lines=text.split(/\n/).map(x=>x.trim()).filter(Boolean);
+  const protocol=/\b(E\d*MOM|AMRAP|TIME CAP|EVERY|OGNI|CADA|FOR TIME|TABATA|INTERVAL|HIIT|CIRCUITO|DEATH BY|ON\b.*\bOFF)\b/i;
+  const heading=lines.find(x=>protocol.test(x)&&!/^for time:?$/i.test(x))||lines.find(x=>protocol.test(x));
+  const title=lines[0]&&!protocol.test(lines[0])&&!/\d|^WOD$|^[A-F][).:]$/i.test(lines[0])?lines[0]:null;
+  const kind=heading?.match(protocol)?.[1]?.toUpperCase();
+  const minutes=heading?.match(/(\d+)\s*(?:min|['’′]|:00\b)/i);
+  const label=title||(kind?.startsWith('ON')?'ON/OFF':kind)||'Allenamento';
+  return (label+(minutes&&!/^(EVERY|OGNI|CADA|ON\/OFF)$/.test(label)?' '+minutes[1]+'′':'')).slice(0,120);
+}
 const storageKey='wod-seconds-saved-v1';
 function saved(){try{const data=JSON.parse(localStorage.getItem(storageKey)||'[]');return Array.isArray(data)?data.filter(w=>typeof w?.name==='string'):[];}catch{return [];}}
 function persist(items){localStorage.setItem(storageKey,JSON.stringify(items));drawSaved();}
