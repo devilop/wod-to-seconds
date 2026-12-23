@@ -1,3 +1,4 @@
+import {shortcutURL,shareTimer} from './transfer.js?v=22';
 import {setupInterval,timerSequence,validateWorkout,parseWod,generateSeconds,exerciseKey,palette,swatches} from './parser.js?v=21';
 const $=id=>document.getElementById(id);let model={intervals:[],blocks:[],warnings:[]},template,installPrompt,ocrBusy=false;
 let analyzedText='', autoName='Il mio WOD';
@@ -22,7 +23,7 @@ function summary(){
   $('count').textContent=stale?'—':list.length;
   $('rounds').textContent=stale?'—':model.blocks.filter(b=>b.type!=='REST')
     .map(b=>b.rounds===null?'liberi':Number.isInteger(b.rounds)?b.rounds:b.rounds.toFixed(1)).join(' / ')||'—';
-  $('download').disabled=$('share-seconds').disabled=$('save-workout').disabled=!list.length||invalid||stale||ocrBusy;
+  $('shortcut').disabled=$('download').disabled=$('share-seconds').disabled=$('save-workout').disabled=!list.length||invalid||stale||ocrBusy;
   $('empty').hidden=!!list.length;
   $('add').disabled=stale||ocrBusy;
   $('warnings').hidden=$('intervals').hidden=stale;
@@ -128,20 +129,21 @@ function loadSecondsTemplate(){
   return templateRequest;
 }
 
-function createSecondsFile(){
+function createExport(){
   const name=$('name').value;
   if(ocrBusy || analyzedText!==$('wod').value)throw Error('Analizza il nuovo WOD prima di esportare.');
   const intervals=timerSequence(model.intervals);
   const result=generateSeconds(template,{name,notes:$('wod').value,intervals});
   const filename=(name.replace(/[^\p{L}\p{N}_-]+/gu,'-').slice(0,80)||'workout')+'.seconds';
-  return new File([JSON.stringify(result)],filename,{type:'application/octet-stream'});
+  return {json:JSON.stringify(result),filename};
 }
 
 $('download').addEventListener('click',async()=>{
   exportStatus.textContent='';
   try{
     await loadSecondsTemplate();
-    const file=createSecondsFile();
+    const {json,filename}=createExport();
+    const file=new File([json],filename,{type:'application/octet-stream'});
     const url=URL.createObjectURL(file);
     const link=document.createElement('a');
     link.href=url;
@@ -154,28 +156,45 @@ $('download').addEventListener('click',async()=>{
   }catch(error){exportStatus.textContent=error.message;}
 });
 
+const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
 shareSecondsButton.hidden=!canShareFiles;
-if(canShareFiles)loadSecondsTemplate().catch(()=>{});
-shareSecondsButton.addEventListener('click',async()=>{
+$('ios-options').hidden=!appleMobile;
+if(!canShareFiles)$('download').className='primary full';
+if(canShareFiles||appleMobile)loadSecondsTemplate().catch(()=>{});
+
+function readyForTransfer(){
   exportStatus.textContent='';
-  const fallback='Scarica il .seconds e aprilo dall’app File.';
+  if(template)return true;
+  exportStatus.textContent='Preparazione del timer…';
+  loadSecondsTemplate().then(()=>{
+    exportStatus.textContent='Timer pronto. Tocca di nuovo il pulsante di invio.';
+  }).catch(error=>{exportStatus.textContent=error.message;});
+  return false;
+}
+
+shareSecondsButton.addEventListener('click',async()=>{
+  if(!readyForTransfer())return;
+  const alternative=appleMobile?'Prova “Invia con Comandi Rapidi”.':'Puoi scaricare il file .seconds.';
   try{
-    if(!template){
-      await loadSecondsTemplate();
-      exportStatus.textContent='File pronto. Tocca di nuovo Condividi file .seconds.';
-      return;
-    }
-    const data={files:[createSecondsFile()]};
-    if(!navigator.canShare(data)){
-      exportStatus.textContent=fallback;
-      return;
-    }
-    // Invoke the share sheet before awaiting anything when the template is ready.
-    await navigator.share(data);
-    exportStatus.textContent='Se Seconds non compare tra le app, '+fallback.toLowerCase();
+    const payload=createExport();
+    exportStatus.textContent='Scegli Seconds Pro nel menu di condivisione.';
+    await shareTimer(navigator,payload,appleMobile);
+    exportStatus.textContent='Se il timer non compare in Seconds Pro, '+alternative[0].toLowerCase()+alternative.slice(1);
   }catch(error){
-    if(error.name!=='AbortError')exportStatus.textContent=error.name==='NotAllowedError'||error.name==='DataError'?fallback:error.message;
+    if(error.name==='AbortError'){exportStatus.textContent='';return;}
+    exportStatus.textContent=error.message+' '+alternative;
+    if(appleMobile)$('ios-options').open=true;
   }
+});
+
+$('shortcut').addEventListener('click',()=>{
+  if(!readyForTransfer())return;
+  try{
+    const url=shortcutURL(createExport().json);
+    exportStatus.textContent='Se il comando non si apre, verifica la configurazione iniziale.';
+    location.href=url;
+  }catch(error){exportStatus.textContent=error.message;}
 });
 async function loadOcr(){if(window.Tesseract)return;await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';script.onload=resolve;script.onerror=()=>{script.remove();reject(Error('Impossibile caricare OCR. Verifica la connessione e riprova.'));};document.head.append(script);});}
 async function recognize(event){
